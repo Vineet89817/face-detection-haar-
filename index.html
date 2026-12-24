@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Face Detection System — Haar Cascade Classifier</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script async src="https://docs.opencv.org/4.9.0/opencv.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    body {
+      background-color: #0D1620;
+      background-image:
+        linear-gradient(rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+      background-size: 32px 32px;
+      color: #E2E8F0;
+      font-family: 'Inter', sans-serif;
+    }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    .card {
+      background: rgba(19, 32, 48, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.24);
+      border-radius: 14px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <header class="border-b border-sky-400/20 bg-[#0A1119]/90 px-4 py-4">
+    <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-lg sm:text-xl font-bold text-white">
+          <span class="text-sky-400">FACE DETECTION SYSTEM</span> &mdash; HAAR CASCADE CLASSIFIER
+        </h1>
+        <p class="text-xs text-slate-400">OpenCV Viola-Jones Live Webcam &amp; Image Detector (Web + Python Project)</p>
+      </div>
+      <span id="cvStatus" class="text-xs mono px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30">
+        Loading OpenCV.js...
+      </span>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <!-- Left Controls -->
+    <div class="card p-5 space-y-4">
+      <div class="text-xs mono uppercase text-sky-400 font-bold">01 // Controls &amp; Parameters</div>
+
+      <div class="flex flex-col gap-2.5">
+        <button id="startCamBtn" onclick="startCamera()" disabled class="bg-sky-400 disabled:opacity-40 hover:bg-sky-300 text-slate-950 font-bold text-sm py-2.5 px-4 rounded-xl transition">
+          Start Live Webcam Detection
+        </button>
+        <button id="stopCamBtn" onclick="stopCamera()" class="hidden bg-rose-500 hover:bg-rose-400 text-white font-bold text-sm py-2.5 px-4 rounded-xl transition">
+          Stop Webcam
+        </button>
+        <label class="text-center cursor-pointer border border-slate-600 hover:border-sky-400 text-slate-200 font-semibold text-sm py-2.5 px-4 rounded-xl transition">
+          Upload Image to Detect Faces
+          <input type="file" id="imgUpload" accept="image/*" onchange="handleImageUpload(event)" class="hidden" />
+        </label>
+        <button onclick="downloadSnapshot()" class="border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 font-semibold text-xs mono py-2 px-4 rounded-xl transition">
+          Download Detected Snapshot (.png)
+        </button>
+      </div>
+
+      <div class="pt-3 border-t border-slate-800 space-y-3 text-xs">
+        <div>
+          <div class="flex justify-between mb-1">
+            <span class="text-slate-300">scaleFactor</span>
+            <span id="scaleVal" class="mono text-sky-400">1.15</span>
+          </div>
+          <input id="scaleSlider" type="range" min="1.05" max="1.40" step="0.05" value="1.15" oninput="document.getElementById('scaleVal').textContent=this.value" class="w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between mb-1">
+            <span class="text-slate-300">minNeighbors</span>
+            <span id="neighVal" class="mono text-sky-400">5</span>
+          </div>
+          <input id="neighSlider" type="range" min="2" max="10" step="1" value="5" oninput="document.getElementById('neighVal').textContent=this.value" class="w-full" />
+        </div>
+      </div>
+
+      <div class="p-3.5 rounded-xl bg-[#081018] border border-slate-800 grid grid-cols-2 gap-2 text-center">
+        <div>
+          <div class="text-[11px] text-slate-400">Faces Detected</div>
+          <div id="faceCount" class="text-2xl font-extrabold text-emerald-400 mono">0</div>
+        </div>
+        <div>
+          <div class="text-[11px] text-slate-400">Inference FPS</div>
+          <div id="fpsCounter" class="text-2xl font-extrabold text-sky-400 mono">0</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Viewport -->
+    <div class="card p-5 lg:col-span-2 flex flex-col">
+      <div class="flex items-center justify-between mb-3">
+        <span class="text-xs mono uppercase text-emerald-400 font-bold">02 // Haar Cascade Inference Viewport</span>
+        <span class="text-xs mono text-slate-400">haarcascade_frontalface_default.xml</span>
+      </div>
+      <div class="relative flex-1 min-h-[340px] bg-[#070D14] rounded-xl border border-slate-800 flex items-center justify-center overflow-hidden">
+        <video id="videoInput" autoplay muted playsinline class="hidden"></video>
+        <canvas id="canvasOutput" class="max-w-full max-h-[480px] rounded-lg"></canvas>
+        <p id="placeholderMsg" class="text-xs mono text-slate-400 px-4 text-center">
+          Click "Start Live Webcam Detection" or upload an image once OpenCV.js is ready.
+        </p>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    let faceCascade = null;
+    let streaming = false;
+    let streamObj = null;
+    let animId = null;
+    const CASCADE_URL = 'https://raw.githubusercontent.com/opencv/opencv/4.x/data/haarcascades/haarcascade_frontalface_default.xml';
+
+    function onOpenCvReady() {
+      if (typeof cv === 'undefined') return;
+      cv['onRuntimeInitialized'] = async () => {
+        try {
+          const res = await fetch(CASCADE_URL);
+          const buffer = await res.arrayBuffer();
+          cv.FS_createDataFile('/', 'haarcascade_frontalface_default.xml', new Uint8Array(buffer), true, false, false);
+          faceCascade = new cv.CascadeClassifier();
+          faceCascade.load('haarcascade_frontalface_default.xml');
+          const badge = document.getElementById('cvStatus');
+          badge.textContent = 'OpenCV.js + Haar XML Ready';
+          badge.className = 'text-xs mono px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+          document.getElementById('startCamBtn').disabled = false;
+        } catch (err) {
+          document.getElementById('cvStatus').textContent = 'Cascade XML Load Failed';
+        }
+      };
+    }
+
+    const checkCv = setInterval(() => {
+      if (typeof cv !== 'undefined') {
+        clearInterval(checkCv);
+        onOpenCvReady();
+      }
+    }, 200);
+
+    function detectMat(srcMat) {
+      const gray = new cv.Mat();
+      const faces = new cv.RectVector();
+      cv.cvtColor(srcMat, gray, cv.COLOR_RGBA2GRAY, 0);
+      const scale = parseFloat(document.getElementById('scaleSlider').value);
+      const neighbors = parseInt(document.getElementById('neighSlider').value, 10);
+      const msize = new cv.Size(50, 50);
+      faceCascade.detectMultiScale(gray, faces, scale, neighbors, 0, msize);
+
+      for (let i = 0; i < faces.size(); ++i) {
+        const f = faces.get(i);
+        const p1 = new cv.Point(f.x, f.y);
+        const p2 = new cv.Point(f.x + f.width, f.y + f.height);
+        cv.rectangle(srcMat, p1, p2, [56, 189, 248, 255], 3);
+      }
+      document.getElementById('faceCount').textContent = faces.size();
+      cv.imshow('canvasOutput', srcMat);
+      document.getElementById('placeholderMsg').classList.add('hidden');
+      gray.delete();
+      faces.delete();
+    }
+
+    async function startCamera() {
+      if (!faceCascade) return;
+      const video = document.getElementById('videoInput');
+      streamObj = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      video.srcObject = streamObj;
+      await video.play();
+      streaming = true;
+      document.getElementById('startCamBtn').classList.add('hidden');
+      document.getElementById('stopCamBtn').classList.remove('hidden');
+
+      const canvas = document.getElementById('canvasOutput');
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      const ctx = canvas.getContext('2d');
+      let lastTime = performance.now();
+
+      function processLoop() {
+        if (!streaming) return;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const src = cv.imread(canvas);
+        detectMat(src);
+        src.delete();
+        const now = performance.now();
+        document.getElementById('fpsCounter').textContent = Math.round(1000 / Math.max(now - lastTime, 1));
+        lastTime = now;
+        animId = requestAnimationFrame(processLoop);
+      }
+      processLoop();
+    }
+
+    function stopCamera() {
+      streaming = false;
+      if (animId) cancelAnimationFrame(animId);
+      if (streamObj) streamObj.getTracks().forEach(t => t.stop());
+      document.getElementById('startCamBtn').classList.remove('hidden');
+      document.getElementById('stopCamBtn').classList.add('hidden');
+    }
+
+    function handleImageUpload(event) {
+      if (!faceCascade) return;
+      stopCamera();
+      const file = event.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.getElementById('canvasOutput');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const src = cv.imread(canvas);
+        detectMat(src);
+        src.delete();
+        document.getElementById('fpsCounter').textContent = 'IMG';
+      };
+      img.src = URL.createObjectURL(file);
+    }
+
+    function downloadSnapshot() {
+      const canvas = document.getElementById('canvasOutput');
+      if (!canvas.width) return;
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = 'haar_face_detected.png';
+      a.click();
+    }
+  </script>
+</body>
+</html>
