@@ -41,7 +41,6 @@
   </header>
 
   <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
-    <!-- Left Controls -->
     <div class="card p-5 space-y-4">
       <div class="text-xs mono uppercase text-sky-400 font-bold">01 // Controls &amp; Parameters</div>
 
@@ -90,7 +89,6 @@
       </div>
     </div>
 
-    <!-- Right Viewport -->
     <div class="card p-5 lg:col-span-2 flex flex-col">
       <div class="flex items-center justify-between mb-3">
         <span class="text-xs mono uppercase text-emerald-400 font-bold">02 // Haar Cascade Inference Viewport</span>
@@ -111,90 +109,108 @@
     let streaming = false;
     let streamObj = null;
     let animId = null;
+    let cascadeLoaded = false;
     const CASCADE_URL = 'https://raw.githubusercontent.com/opencv/opencv/4.x/data/haarcascades/haarcascade_frontalface_default.xml';
 
-    function onOpenCvReady() {
-      if (typeof cv === 'undefined') return;
-      cv['onRuntimeInitialized'] = async () => {
-        try {
-          const res = await fetch(CASCADE_URL);
-          const buffer = await res.arrayBuffer();
-          cv.FS_createDataFile('/', 'haarcascade_frontalface_default.xml', new Uint8Array(buffer), true, false, false);
-          faceCascade = new cv.CascadeClassifier();
-          faceCascade.load('haarcascade_frontalface_default.xml');
-          const badge = document.getElementById('cvStatus');
-          badge.textContent = 'OpenCV.js + Haar XML Ready';
-          badge.className = 'text-xs mono px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
-          document.getElementById('startCamBtn').disabled = false;
-        } catch (err) {
-          document.getElementById('cvStatus').textContent = 'Cascade XML Load Failed';
-        }
-      };
+    async function initCascade() {
+      if (cascadeLoaded) return;
+      const badge = document.getElementById('cvStatus');
+      try {
+        const res = await fetch(CASCADE_URL);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const buffer = await res.arrayBuffer();
+        const filename = 'haarcascade_frontalface_default.xml';
+        try { cv.FS_unlink('/' + filename); } catch (_) {}
+        cv.FS_createDataFile('/', filename, new Uint8Array(buffer), true, false, false);
+        faceCascade = new cv.CascadeClassifier();
+        faceCascade.load(filename);
+        cascadeLoaded = true;
+        badge.textContent = 'OpenCV.js + Haar XML Ready';
+        badge.className = 'text-xs mono px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+        document.getElementById('startCamBtn').disabled = false;
+      } catch (err) {
+        badge.textContent = 'Cascade XML Load Failed';
+        badge.className = 'text-xs mono px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30';
+      }
     }
 
     const checkCv = setInterval(() => {
-      if (typeof cv !== 'undefined') {
+      if (typeof cv !== 'undefined' && typeof cv.Mat === 'function') {
         clearInterval(checkCv);
-        onOpenCvReady();
+        initCascade();
       }
     }, 200);
 
     function detectMat(srcMat) {
       const gray = new cv.Mat();
       const faces = new cv.RectVector();
-      cv.cvtColor(srcMat, gray, cv.COLOR_RGBA2GRAY, 0);
-      const scale = parseFloat(document.getElementById('scaleSlider').value);
-      const neighbors = parseInt(document.getElementById('neighSlider').value, 10);
-      const msize = new cv.Size(50, 50);
-      faceCascade.detectMultiScale(gray, faces, scale, neighbors, 0, msize);
+      try {
+        cv.cvtColor(srcMat, gray, cv.COLOR_RGBA2GRAY, 0);
+        const scale = parseFloat(document.getElementById('scaleSlider').value);
+        const neighbors = parseInt(document.getElementById('neighSlider').value, 10);
+        const msize = new cv.Size(50, 50);
+        faceCascade.detectMultiScale(gray, faces, scale, neighbors, 0, msize);
 
-      for (let i = 0; i < faces.size(); ++i) {
-        const f = faces.get(i);
-        const p1 = new cv.Point(f.x, f.y);
-        const p2 = new cv.Point(f.x + f.width, f.y + f.height);
-        cv.rectangle(srcMat, p1, p2, [56, 189, 248, 255], 3);
+        for (let i = 0; i < faces.size(); ++i) {
+          const f = faces.get(i);
+          const p1 = new cv.Point(f.x, f.y);
+          const p2 = new cv.Point(f.x + f.width, f.y + f.height);
+          cv.rectangle(srcMat, p1, p2, [56, 189, 248, 255], 3);
+        }
+        document.getElementById('faceCount').textContent = faces.size();
+        cv.imshow('canvasOutput', srcMat);
+        document.getElementById('placeholderMsg').classList.add('hidden');
+      } finally {
+        gray.delete();
+        faces.delete();
       }
-      document.getElementById('faceCount').textContent = faces.size();
-      cv.imshow('canvasOutput', srcMat);
-      document.getElementById('placeholderMsg').classList.add('hidden');
-      gray.delete();
-      faces.delete();
     }
 
     async function startCamera() {
       if (!faceCascade) return;
-      const video = document.getElementById('videoInput');
-      streamObj = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      video.srcObject = streamObj;
-      await video.play();
-      streaming = true;
-      document.getElementById('startCamBtn').classList.add('hidden');
-      document.getElementById('stopCamBtn').classList.remove('hidden');
+      const badge = document.getElementById('cvStatus');
+      try {
+        const video = document.getElementById('videoInput');
+        streamObj = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        video.srcObject = streamObj;
+        await video.play();
+        streaming = true;
+        document.getElementById('startCamBtn').classList.add('hidden');
+        document.getElementById('stopCamBtn').classList.remove('hidden');
 
-      const canvas = document.getElementById('canvasOutput');
-      canvas.width = video.videoWidth || 640;
-      canvas.height = video.videoHeight || 480;
-      const ctx = canvas.getContext('2d');
-      let lastTime = performance.now();
+        const canvas = document.getElementById('canvasOutput');
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+        const ctx = canvas.getContext('2d');
+        let lastTime = performance.now();
 
-      function processLoop() {
-        if (!streaming) return;
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const src = cv.imread(canvas);
-        detectMat(src);
-        src.delete();
-        const now = performance.now();
-        document.getElementById('fpsCounter').textContent = Math.round(1000 / Math.max(now - lastTime, 1));
-        lastTime = now;
-        animId = requestAnimationFrame(processLoop);
+        function processLoop() {
+          if (!streaming) return;
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const src = cv.imread(canvas);
+          try {
+            detectMat(src);
+          } finally {
+            src.delete();
+          }
+          const now = performance.now();
+          document.getElementById('fpsCounter').textContent = Math.round(1000 / Math.max(now - lastTime, 1));
+          lastTime = now;
+          animId = requestAnimationFrame(processLoop);
+        }
+        processLoop();
+      } catch (err) {
+        stopCamera();
+        badge.textContent = 'Camera Permission Denied';
+        badge.className = 'text-xs mono px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30';
       }
-      processLoop();
     }
 
     function stopCamera() {
       streaming = false;
       if (animId) cancelAnimationFrame(animId);
       if (streamObj) streamObj.getTracks().forEach(t => t.stop());
+      streamObj = null;
       document.getElementById('startCamBtn').classList.remove('hidden');
       document.getElementById('stopCamBtn').classList.add('hidden');
     }
@@ -204,6 +220,7 @@
       stopCamera();
       const file = event.target.files[0];
       if (!file) return;
+      const objectUrl = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
         const canvas = document.getElementById('canvasOutput');
@@ -212,11 +229,15 @@
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0);
         const src = cv.imread(canvas);
-        detectMat(src);
-        src.delete();
+        try {
+          detectMat(src);
+        } finally {
+          src.delete();
+          URL.revokeObjectURL(objectUrl);
+        }
         document.getElementById('fpsCounter').textContent = 'IMG';
       };
-      img.src = URL.createObjectURL(file);
+      img.src = objectUrl;
     }
 
     function downloadSnapshot() {
